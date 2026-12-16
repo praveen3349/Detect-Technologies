@@ -5,8 +5,8 @@ pretrained Vision Transformer (ViT-B/16) towards its prediction. The method is
 written from scratch with PyTorch hooks and tensor operations. No Grad-CAM or
 interpretability library (Captum, pytorch-grad-cam and similar) is used.
 
-![Example output](![Uploading Screenshot (223).png…]()
-)
+<img width="1850" height="999" alt="image" src="https://github.com/user-attachments/assets/0dd5c320-eaaf-4624-9453-b525c662f282" />
+
 
 *Screenshot of the website for a puppy photo. The model predicts "Brittany spaniel" (65.8%). Left to right: the input, gradient rollout (the main method), attention rollout and Grad-CAM. Red and yellow mark the regions that supported the prediction most; here they sit on the face, eyes and ears.*
 
