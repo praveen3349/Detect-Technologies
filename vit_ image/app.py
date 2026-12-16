@@ -1,17 +1,3 @@
-"""Which regions of an image drove a Vision Transformer's prediction.
-
-Loads a pretrained ViT-B/16, computes class-specific heatmaps with
-gradient-weighted attention rollout (plus two baselines, for comparison) and
-serves a small web page: upload a photo, get the heatmap back.
-
-Everything is built from PyTorch hooks and tensor operations. No Grad-CAM or
-interpretability library is used.
-
-Run:
-    python app.py
-then open http://127.0.0.1:5000
-"""
-
 from __future__ import annotations
 
 import base64
@@ -50,7 +36,6 @@ METHOD_TITLES = {
 
 
 def pick_device(name: str = "auto") -> torch.device:
-    """Return the requested device, or the fastest one available for "auto"."""
     if name != "auto":
         return torch.device(name)
     if torch.cuda.is_available():
@@ -61,15 +46,6 @@ def pick_device(name: str = "auto") -> torch.device:
 
 
 def load_model(device: torch.device, weights: str | None = None) -> torch.nn.Module:
-    """Build ViT-B/16 and load ImageNet-1k weights.
-
-    The weights are downloaded once (about 330 MB) and cached by PyTorch. The
-    hash in the file name is verified on download.
-
-    Fused attention is switched off so that each block computes the softmax
-    attention matrix explicitly, which lets a hook observe it. This changes
-    how the result is computed, not what it is.
-    """
     model = timm.create_model(MODEL_NAME, pretrained=False)
     if weights:
         state = torch.load(weights, map_location="cpu", weights_only=True)
@@ -88,11 +64,6 @@ def load_model(device: torch.device, weights: str | None = None) -> torch.nn.Mod
 
 
 def load_image(path: str | Path) -> tuple[Image.Image, torch.Tensor]:
-    """Read an image and prepare the model input.
-
-    Returns the centre square that the model actually sees, at the original
-    resolution, together with the normalised 1x3x224x224 tensor made from it.
-    """
     image = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
     width, height = image.size
 
@@ -106,7 +77,6 @@ def load_image(path: str | Path) -> tuple[Image.Image, torch.Tensor]:
 
 
 def to_tensor(image: Image.Image) -> torch.Tensor:
-    """Convert a 224x224 RGB image to a normalised 1x3x224x224 tensor."""
     pixels = torch.from_numpy(np.asarray(image, dtype=np.float32) / 255.0)
     pixels = pixels.permute(2, 0, 1)
     mean = torch.tensor(MEAN).view(3, 1, 1)
@@ -115,15 +85,6 @@ def to_tensor(image: Image.Image) -> torch.Tensor:
 
 
 class ActivationRecorder:
-    """Collect attention matrices and final-block tokens using forward hooks.
-
-    Use as a context manager so the hooks are always removed, even on errors.
-
-    Attributes:
-        attentions: one tensor per block, shaped (batch, heads, tokens, tokens).
-        tokens: input to the attention sub-layer of the last block, after its
-            LayerNorm, shaped (batch, tokens, channels). Used by Grad-CAM.
-    """
 
     def __init__(self, model: torch.nn.Module):
         self.model = model
@@ -154,18 +115,6 @@ class ActivationRecorder:
 def gradient_rollout(
     attentions: list[torch.Tensor], gradients: list[torch.Tensor]
 ) -> torch.Tensor:
-    """Accumulate class-specific attention relevance through all blocks.
-
-    For each block the attention is multiplied element-wise by the gradient of
-    the class logit, negative values are removed and the heads are averaged.
-    The result updates a relevance matrix that starts as the identity:
-
-        R <- R + A_bar @ R
-
-    The identity term carries each token's own information through the
-    residual connection. The CLS row of R, without the CLS column, is the
-    relevance of every image patch.
-    """
     tokens = attentions[0].shape[-1]
     relevance = torch.eye(tokens, device=attentions[0].device)
     for attention, gradient in zip(attentions, gradients):
@@ -175,11 +124,7 @@ def gradient_rollout(
 
 
 def attention_rollout(attentions: list[torch.Tensor]) -> torch.Tensor:
-    """Plain attention rollout. It does not depend on the target class.
-
-    Each block's head-averaged attention is mixed equally with the identity
-    (the residual path), re-normalised, and multiplied into the running product.
-    """
+   
     tokens = attentions[0].shape[-1]
     identity = torch.eye(tokens, device=attentions[0].device)
     rollout = identity
@@ -191,21 +136,12 @@ def attention_rollout(attentions: list[torch.Tensor]) -> torch.Tensor:
 
 
 def token_gradcam(tokens: torch.Tensor, gradient: torch.Tensor) -> torch.Tensor:
-    """Grad-CAM on the patch tokens that enter the last attention layer.
-
-    The CLS token is dropped. Channel weights are the gradients averaged over
-    patches, and the weighted sum of activations is passed through ReLU.
-
-    The last block's output cannot be used: the classifier reads only the CLS
-    token there, so the gradient for every patch token would be zero.
-    """
     patch_tokens = tokens[0, 1:]
     weights = gradient[0, 1:].mean(dim=0)
     return (patch_tokens * weights).sum(dim=-1).clamp(min=0)
 
 
 def to_grid(scores: torch.Tensor) -> np.ndarray:
-    """Turn a vector of patch scores into a square map scaled to [0, 1]."""
     side = int(round(scores.numel() ** 0.5))
     grid = scores.detach().float().reshape(side, side).cpu()
     grid = grid - grid.min()
@@ -218,17 +154,7 @@ def to_grid(scores: torch.Tensor) -> np.ndarray:
 def explain(
     model: torch.nn.Module, x: torch.Tensor, target: int | None = None
 ) -> dict:
-    """Run one forward and backward pass and build all three heatmaps.
-
-    Args:
-        model: a model returned by load_model.
-        x: a single normalised image, shaped (1, 3, 224, 224).
-        target: ImageNet class index to explain. Defaults to the top prediction.
-
-    Returns:
-        A dictionary with the target index, its probability and one 14x14
-        array in [0, 1] for each name in METHODS.
-    """
+    
     device = next(model.parameters()).device
     x = x.to(device).detach().requires_grad_(True)
 
@@ -252,11 +178,7 @@ def explain(
 
 
 def overlay(image: Image.Image, grid: np.ndarray, strength: float = 0.65) -> Image.Image:
-    """Upsample a patch heatmap bilinearly and blend it onto the image.
-
-    The blend weight grows with relevance, so unimportant regions stay close
-    to the original picture and important ones take the colour of the map.
-    """
+    
     width, height = image.size
     heat = F.interpolate(
         torch.from_numpy(grid)[None, None],
@@ -273,7 +195,6 @@ def overlay(image: Image.Image, grid: np.ndarray, strength: float = 0.65) -> Ima
 
 
 def make_panel(tiles: list[tuple[str, Image.Image]], size: int = 320) -> Image.Image:
-    """Place titled images side by side."""
     header = 34
     gap = 8
     width = len(tiles) * size + (len(tiles) - 1) * gap
@@ -360,14 +281,14 @@ PAGE = """
 
 
 def encode(image: Image.Image) -> str:
-    """Return a PNG of the image as base64 text for embedding in the page."""
+    
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 def find_class(text: str) -> int | None:
-    """Match a class index or (partial) name. Returns None if nothing matches."""
+    
     text = text.strip().lower()
     if text.isdigit():
         return int(text) if int(text) < len(NAMES) else None
@@ -378,7 +299,7 @@ def find_class(text: str) -> int | None:
 
 
 def run(upload, target_text: str) -> dict:
-    """Classify the upload and build all images shown on the page."""
+    
     path = io.BytesIO(upload.read())
     crop, x = load_image(path)
 

@@ -1,0 +1,40 @@
+{
+  "input": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30.0,
+    "duration": 17.0
+  },
+  "notes": [
+    "1920x1080 is scaled to 1280x720.",
+    "30.0 FPS is resampled to 10 FPS."
+  ],
+  "frames_processed": 170,
+  "wall_seconds": 190.52,
+  "timing_ms_per_frame": {
+    "ego_ms": 22.02,
+    "detect_ms": 1006.24,
+    "features_ms": 7.77,
+    "track_ms": 11.61,
+    "total_ms": 1047.64,
+    "fps": 0.95
+  },
+  "targets": {
+    "tracks": 44,
+    "small_tracks": 14,
+    "small_box_fraction": 0.34812912692589876,
+    "median_max_side_px": 44.628814697265625
+  },
+  "hardware": {
+    "cpu": "11th Gen Intel(R) Core(TM) i3-1115G4 @ 3.00GHz",
+    "ram_gb": null,
+    "platform": "Windows-10-10.0.19045-SP0",
+    "gpu": null,
+    "torch": "2.15.0+cpu"
+  },
+  "settings": {
+    "weights": "yolo11s.pt",
+    "tiled_detection": false,
+    "show_paused": true
+  }
+}

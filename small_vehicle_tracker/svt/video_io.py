@@ -1,81 +1,156 @@
+import math
+import os
 import shutil
 import subprocess
 
 import cv2
+import numpy as np
 
 from .config import TARGET_FPS, TARGET_SIZE
 
+FPS_TOLERANCE = 0.5
+
+
+class VideoError(Exception):
+    pass
+
 
 def open_video(path):
-    capture = cv2.VideoCapture(path)
+    capture = cv2.VideoCapture(str(path))
     if not capture.isOpened():
-        raise FileNotFoundError(f"cannot open video: {path}")
+        capture.release()
+        raise VideoError("This file could not be opened as a video. It may be corrupt or in an unsupported format.")
     return capture
 
 
 def video_properties(capture):
+    fps = float(capture.get(cv2.CAP_PROP_FPS))
+    frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
     return {
         "width": int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
         "height": int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
-        "fps": float(capture.get(cv2.CAP_PROP_FPS)),
-        "frames": int(capture.get(cv2.CAP_PROP_FRAME_COUNT)),
+        "fps": fps if math.isfinite(fps) and fps > 0 else 0.0,
+        "frames": max(frames, 0),
     }
 
 
-def check_input_spec(properties):
-    warnings = []
-    if (properties["width"], properties["height"]) != TARGET_SIZE:
-        warnings.append(
-            f"input is {properties['width']}x{properties['height']}, frames will be resized to {TARGET_SIZE[0]}x{TARGET_SIZE[1]}"
-        )
-    if abs(properties["fps"] - TARGET_FPS) > 0.5:
-        warnings.append(f"input is {properties['fps']:.2f} FPS, the tracker is tuned for {TARGET_FPS:.0f} FPS")
-    return warnings
+def probe_video(path):
+    capture = open_video(path)
+    try:
+        properties = video_properties(capture)
+        readable, frame = capture.read()
+    finally:
+        capture.release()
+    if not readable or frame is None:
+        raise VideoError("The video has no readable frames.")
+    if properties["width"] <= 0 or properties["height"] <= 0:
+        properties["height"], properties["width"] = frame.shape[:2]
+    known = properties["fps"] > 0 and properties["frames"] > 0
+    properties["duration"] = properties["frames"] / properties["fps"] if known else 0.0
+    return properties
+
+
+def sampling_step(source_fps):
+    if source_fps <= 0 or abs(source_fps - TARGET_FPS) <= FPS_TOLERANCE:
+        return 1.0
+    return max(1.0, source_fps / TARGET_FPS)
+
+
+def effective_fps(source_fps):
+    if 0 < source_fps < TARGET_FPS - FPS_TOLERANCE:
+        return float(source_fps)
+    return float(TARGET_FPS)
+
+
+def expected_frames(properties):
+    if properties["frames"] <= 0:
+        return None
+    return max(1, math.ceil(properties["frames"] / sampling_step(properties["fps"])))
+
+
+def input_notes(properties):
+    notes = []
+    width, height = properties["width"], properties["height"]
+    if (width, height) != TARGET_SIZE:
+        same_shape = abs(width / height - TARGET_SIZE[0] / TARGET_SIZE[1]) < 0.01
+        suffix = "" if same_shape else ", with black bars to keep the aspect ratio"
+        notes.append(f"{width}x{height} is scaled to {TARGET_SIZE[0]}x{TARGET_SIZE[1]}{suffix}.")
+    fps = properties["fps"]
+    if fps <= 0:
+        notes.append("The frame rate is unknown, so frames are used as if the video were 10 FPS.")
+    elif fps < TARGET_FPS - FPS_TOLERANCE:
+        notes.append(f"{fps:.1f} FPS is below the 10 FPS the tracker is tuned for, so tracking may be less stable.")
+    elif abs(fps - TARGET_FPS) > FPS_TOLERANCE:
+        notes.append(f"{fps:.1f} FPS is resampled to {TARGET_FPS:.0f} FPS.")
+    return notes
 
 
 def conform_frame(frame):
-    if (frame.shape[1], frame.shape[0]) != TARGET_SIZE:
-        return cv2.resize(frame, TARGET_SIZE, interpolation=cv2.INTER_AREA)
-    return frame
+    height, width = frame.shape[:2]
+    target_w, target_h = TARGET_SIZE
+    if (width, height) == TARGET_SIZE:
+        return frame
+    scale = min(target_w / width, target_h / height)
+    new_w = max(1, int(round(width * scale)))
+    new_h = max(1, int(round(height * scale)))
+    method = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+    resized = cv2.resize(frame, (new_w, new_h), interpolation=method)
+    if (new_w, new_h) == TARGET_SIZE:
+        return resized
+    canvas = np.zeros((target_h, target_w, 3), dtype=np.uint8)
+    left = (target_w - new_w) // 2
+    top = (target_h - new_h) // 2
+    canvas[top : top + new_h, left : left + new_w] = resized
+    return canvas
 
 
 def iter_conformed_frames(path):
     capture = open_video(path)
-    source_fps = capture.get(cv2.CAP_PROP_FPS)
-    if source_fps <= 0 or abs(source_fps - TARGET_FPS) <= 0.5:
-        source_fps = TARGET_FPS
-    step = source_fps / TARGET_FPS
-    position = 0
-    output_index = 0
-    while True:
-        wanted = int(round(output_index * step))
-        ok = True
-        while position < wanted:
-            ok = capture.grab()
-            if not ok:
+    try:
+        step = sampling_step(float(capture.get(cv2.CAP_PROP_FPS)))
+        position = 0
+        output_index = 0
+        while True:
+            wanted = int(round(output_index * step))
+            readable = True
+            while position < wanted:
+                readable = capture.grab()
+                if not readable:
+                    break
+                position += 1
+            if not readable:
+                break
+            readable, frame = capture.read()
+            if not readable or frame is None:
                 break
             position += 1
-        if not ok:
-            break
-        ok, frame = capture.read()
-        if not ok:
-            break
-        position += 1
-        output_index += 1
-        yield conform_frame(frame)
-    capture.release()
+            output_index += 1
+            yield conform_frame(frame)
+    finally:
+        capture.release()
 
 
-def reencode_h264(raw_path, final_path):
-    if shutil.which("ffmpeg") is None:
-        shutil.move(raw_path, final_path)
-        return False
+def find_ffmpeg():
+    system = shutil.which("ffmpeg")
+    if system:
+        return system
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+def encode_h264(raw_path, final_path):
+    executable = find_ffmpeg()
+    if executable is None:
+        raise RuntimeError("ffmpeg was not found, so the result cannot be made playable. Run: pip install imageio-ffmpeg")
     command = [
-        "ffmpeg", "-y", "-loglevel", "error", "-i", raw_path,
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", final_path,
+        executable, "-y", "-loglevel", "error", "-i", raw_path,
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-movflags", "+faststart", final_path,
     ]
-    completed = subprocess.run(command)
-    if completed.returncode != 0:
-        shutil.move(raw_path, final_path)
-        return False
-    return True
+    done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode != 0 or not os.path.exists(final_path):
+        detail = done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "unknown error"
+        raise RuntimeError(f"The result video could not be encoded: {detail}")

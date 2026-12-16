@@ -3,9 +3,120 @@ from collections import deque
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from .geometry import apply_affine, cxcywh_to_xyxy, iou_matrix, xyxy_to_cxcywh
-from .kalman import BoxKalman
-from .structures import Observation, TrackOutput
+from .config import Observation, TrackOutput
+
+
+def xyxy_to_cxcywh(boxes):
+    boxes = np.asarray(boxes, dtype=np.float64)
+    width = boxes[..., 2] - boxes[..., 0]
+    height = boxes[..., 3] - boxes[..., 1]
+    cx = boxes[..., 0] + width / 2.0
+    cy = boxes[..., 1] + height / 2.0
+    return np.stack([cx, cy, width, height], axis=-1)
+
+
+def cxcywh_to_xyxy(values):
+    values = np.asarray(values, dtype=np.float64)
+    half_w = values[..., 2] / 2.0
+    half_h = values[..., 3] / 2.0
+    return np.stack(
+        [values[..., 0] - half_w, values[..., 1] - half_h, values[..., 0] + half_w, values[..., 1] + half_h],
+        axis=-1,
+    )
+
+
+def iou_matrix(first, second):
+    first = np.asarray(first, dtype=np.float64).reshape(-1, 4)
+    second = np.asarray(second, dtype=np.float64).reshape(-1, 4)
+    if len(first) == 0 or len(second) == 0:
+        return np.zeros((len(first), len(second)))
+    top_left = np.maximum(first[:, None, :2], second[None, :, :2])
+    bottom_right = np.minimum(first[:, None, 2:], second[None, :, 2:])
+    overlap = np.clip(bottom_right - top_left, 0.0, None)
+    inter = overlap[..., 0] * overlap[..., 1]
+    area_first = np.clip(first[:, 2] - first[:, 0], 0, None) * np.clip(first[:, 3] - first[:, 1], 0, None)
+    area_second = np.clip(second[:, 2] - second[:, 0], 0, None) * np.clip(second[:, 3] - second[:, 1], 0, None)
+    union = area_first[:, None] + area_second[None, :] - inter
+    return inter / np.maximum(union, 1e-9)
+
+
+def apply_affine(points, matrix):
+    points = np.asarray(points, dtype=np.float64)
+    single = points.ndim == 1
+    flat = points.reshape(-1, 2)
+    moved = flat @ matrix[:2, :2].T + matrix[:2, 2]
+    return moved[0] if single else moved
+
+
+def translation_matrix(dx, dy):
+    matrix = np.eye(3)
+    matrix[0, 2] = dx
+    matrix[1, 2] = dy
+    return matrix
+
+
+class BoxKalman:
+    def __init__(self, config):
+        self.config = config
+        self.transition = np.eye(6)
+        self.transition[0, 4] = 1.0
+        self.transition[1, 5] = 1.0
+        self.observation = np.zeros((4, 6))
+        self.observation[:4, :4] = np.eye(4)
+
+    def initiate(self, measurement, scale):
+        cfg = self.config
+        mean = np.zeros(6)
+        mean[:4] = measurement
+        sigmas = np.array(
+            [
+                cfg.init_pos_frac * scale,
+                cfg.init_pos_frac * scale,
+                cfg.init_size_frac * scale,
+                cfg.init_size_frac * scale,
+                cfg.init_vel_frac * scale,
+                cfg.init_vel_frac * scale,
+            ]
+        )
+        return mean, np.diag(np.square(sigmas))
+
+    def process_noise(self, scale):
+        cfg = self.config
+        accel_var = (cfg.accel_frac * scale) ** 2
+        noise = np.zeros((6, 6))
+        for axis in range(2):
+            noise[axis, axis] = 0.25 * accel_var
+            noise[axis, axis + 4] = 0.5 * accel_var
+            noise[axis + 4, axis] = 0.5 * accel_var
+            noise[axis + 4, axis + 4] = accel_var
+        size_var = (cfg.size_drift_frac * scale) ** 2
+        noise[2, 2] = size_var
+        noise[3, 3] = size_var
+        return noise
+
+    def measurement_noise(self, scale, score):
+        cfg = self.config
+        confidence_factor = 1.0 + max(0.0, 1.0 - float(score))
+        pos_sigma = max(cfg.measure_pos_frac * scale, cfg.measure_min_px) * confidence_factor
+        size_sigma = max(cfg.measure_size_frac * scale, cfg.measure_min_px) * confidence_factor
+        return np.diag(np.square([pos_sigma, pos_sigma, size_sigma, size_sigma]))
+
+    def predict(self, mean, cov, scale):
+        mean = self.transition @ mean
+        cov = self.transition @ cov @ self.transition.T + self.process_noise(scale)
+        return mean, 0.5 * (cov + cov.T)
+
+    def update(self, mean, cov, measurement, scale, score):
+        noise = self.measurement_noise(scale, score)
+        innovation_cov = self.observation @ cov @ self.observation.T + noise
+        gain = np.linalg.solve(innovation_cov, self.observation @ cov).T
+        residual = np.asarray(measurement, dtype=np.float64) - self.observation @ mean
+        new_mean = mean + gain @ residual
+        identity = np.eye(6)
+        joseph_left = identity - gain @ self.observation
+        new_cov = joseph_left @ cov @ joseph_left.T + gain @ noise @ gain.T
+        return new_mean, 0.5 * (new_cov + new_cov.T)
+
 
 BLOCKED_COST = 1.0e6
 
