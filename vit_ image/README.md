@@ -5,7 +5,8 @@ pretrained Vision Transformer (ViT-B/16) towards its prediction. The method is
 written from scratch with PyTorch hooks and tensor operations. No Grad-CAM or
 interpretability library (Captum, pytorch-grad-cam and similar) is used.
 
-![Example output](example_output.png)
+<img width="1850" height="999" alt="image" src="https://github.com/user-attachments/assets/0dd5c320-eaaf-4624-9453-b525c662f282" />
+
 
 *Screenshot of the website for a puppy photo. The model predicts "Brittany spaniel" (65.8%). Left to right: the input, gradient rollout (the main method), attention rollout and Grad-CAM. Red and yellow mark the regions that supported the prediction most; here they sit on the face, eyes and ears.*
 
@@ -156,12 +157,3 @@ I checked the method on the real pretrained model with a separate test script th
 | Model randomisation (Adebayo et al., 2018) | After resetting all layers, correlation with the trained map is -0.05 for gradient rollout |
 
 Limits: gradient rollout is only partly class-specific, Grad-CAM separates objects better, and resetting only the classifier head changes gradient rollout's map only partly (correlation 0.74). Label-randomisation was not run because it needs retraining.
-
-## References
-
-* Chefer, Gur, Wolf. *Generic Attention-model Explainability for Interpreting
-  Bi-Modal and Encoder-Decoder Transformers.* ICCV 2021.
-* Abnar, Zuidema. *Quantifying Attention Flow in Transformers.* ACL 2020.
-* Selvaraju et al. *Grad-CAM.* ICCV 2017.
-* Adebayo et al. *Sanity Checks for Saliency Maps.* NeurIPS 2018.
-* Petsiuk, Das, Saenko. *RISE* (deletion and insertion metrics). BMVC 2018.
