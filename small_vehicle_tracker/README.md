@@ -1,15 +1,44 @@
 # Small Vehicle Detection and Tracking
 
-Finds small moving two-wheelers (bikes, motorbikes) in traffic video, gives each one a stable ID, and writes an annotated video. Parked vehicles never get an ID.
+Finds small moving two-wheelers (bikes and motorbikes) in a traffic video, gives each one a stable ID, and writes an annotated video. Parked vehicles never get an ID.
 
-## Run
+<p align="center">
+  <img width="1804" height="888" alt="Screenshot (226)" src="https://github.com/user-attachments/assets/9d1b032d-3cc7-485c-8643-18fb1cebcd0a" />
+</p>
 
-```
+## Workflow
+
+<p align="center">
+  <img width="793" height="950" alt="architecture (2)" src="https://github.com/user-attachments/assets/8e4aa71b-0c7a-4cb9-98da-797c46b89e4c" />
+</p>
+
+## Run it
+
+You need Python 3.10 or newer. A GPU makes it much faster but is not required.
+
+```bash
 pip install -r requirements.txt
 python app.py
 ```
 
-This opens a web page at http://127.0.0.1:7860. Upload a video, press **Run tracking**, and the annotated video plays on the page. A table lists every track, and the video, a MOT-format `tracks.txt` and `summary.json` can be downloaded. Each run is also saved in `outputs/` (the last 10 are kept).
+A browser tab opens at http://127.0.0.1:7860. If it does not, open that address yourself. The page always opens in the light theme.
+
+## Using the web page
+
+1. **Add a video.** Drop a file into the Input video box, or click the sample clip under "Or try the sample video". The page shows its size, frame rate and length.
+2. **Choose settings.** Pick a detection mode. *Fast* uses the full frame only. *Accurate* also scans overlapping tiles, so it finds smaller vehicles but is slow without a GPU. Under "More options" you can limit the run to the first N seconds, which is handy for a quick test.
+3. **Run.** Press **Run tracking** and wait. A progress bar shows how far along it is. **Stop** cancels the run.
+
+When it finishes you get:
+
+- the annotated video, which plays on the page
+- four summary cards: vehicles tracked, how many are small, processing speed and total time
+- a **Tracks** table with one row per vehicle: ID, type, start and end frame, seconds on screen, typical size in pixels and whether it counts as small
+- a **Downloads** tab with the annotated video, a MOT-format `tracks.txt` and `summary.json`
+
+Each run is also saved in `outputs/` (the last 10 are kept).
+
+On a CPU, expect about 3 minutes for the 17 second sample in Fast mode. Accurate mode is several times slower, so try a short run first with "Only process the first N seconds".
 
 Without the page: `python app.py --video clip.mp4 [--fast] [--seconds 10]`.
 
@@ -19,7 +48,7 @@ Any resolution and frame rate is accepted. Frames are resampled to 10 FPS and sc
 
 `SOURCE: <where the clip came from, licence, start time>` (fill in before submitting).
 
-The sample in `videos/` is a 1920x1080, 30 FPS, 17 s traffic clip. It is only a demo: it is shorter than the 30 s the brief asks for. The submission clip should be at least 30 s, with many bikes under 40x40 px and some occlusion or crossing.
+The sample in `videos/` is a 1920x1080, 30 FPS, 17 s traffic clip. It is only a demo and is shorter than the 30 s the brief asks for. The submission clip should be at least 30 s, with many bikes under 40x40 px and some occlusion or crossing.
 
 ## Assumptions
 
@@ -63,16 +92,3 @@ Measured on a 1080p / 30 FPS clip converted to 1280x720 at 10 FPS. Hardware: 1 v
 | Accurate (tiled) | 0.3 FPS | detector dominates |
 
 The tracking code costs about 12 ms per frame. The detector is the bottleneck. I did not have a GPU, so there is no GPU figure and no 10 FPS claim. Replace this table with your own machine's numbers.
-
-## Where it fails
-
-Seen on the sample clip in Fast mode (27 tracks in 80 frames):
-
-1. **Occlusion by large vehicles.** One bike goes behind a truck for 10 frames and comes back 318 px away, about twice its earlier speed, so the ID may have passed to a different bike.
-2. **Tiny distant bikes.** Riders of 10 to 15 px far from the camera are mostly missed in Fast mode. I did not measure how many tiling recovers.
-3. **Dense queues.** Bikes packed at a stop line are detected inconsistently from frame to frame, so some tracks break and restart.
-4. **No accuracy number.** I have no hand labels for a real clip, so I judged quality by eye and with a synthetic test, not with IDF1 or HOTA.
-
-## With another week
-
-Label a few hundred frames from this camera and fine-tune the detector on rider-plus-bike boxes. Score the tracker with IDF1 or HOTA and tune thresholds on that score instead of by eye. Then add appearance re-identification so IDs survive occlusions longer than about 1 s.
