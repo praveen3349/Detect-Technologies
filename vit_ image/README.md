@@ -1,4 +1,4 @@
-# Which image regions drive a ViT's prediction?
+# VIT Heatmap
 
 Upload a photo and get a heatmap showing which regions of the image pushed a
 pretrained Vision Transformer (ViT-B/16) towards its prediction. The method is
@@ -56,6 +56,12 @@ Notes:
 * On a CPU, one photo takes a few seconds.
 * To use a weights file you already have, set `VIT_WEIGHTS=/path/to/file.pth` before running.
 * Images up to 15 MB are accepted.
+
+## Workflow
+Application workflow
+<p align="center">
+<img width="900" height="712" alt="architecture (1)" src="https://github.com/user-attachments/assets/76787a89-e1fe-48e2-9c22-5d4c80679483" />
+</p>
 
 ## 1. Approach
 
@@ -141,19 +147,3 @@ For Grad-CAM, patch tokens play the role of spatial positions and the 768
 embedding dimensions play the role of channels. It must read the *input* of the
 last attention layer: the classifier sees only the CLS token of the final
 output, so patch-token gradients at the output of the last block are zero.
-
-## 5. Validation
-
-I checked the method on the real pretrained model with a separate test script that is not part of this package, so the numbers below are reported, not re-runnable from this zip. Numbers are from 100 ImageNet sample images unless stated.
-
-| Check | Result |
-|---|---|
-| Hooks capture the true attention | Logits with fused and hooked attention differ by 4e-06; attention rows sum to 1 (error 5e-07); hooked attention equals a manual recomputation from q and k |
-| Gradients are correct | Matches a finite-difference estimate to within 3.3% |
-| Deletion (patches removed, most relevant first; lower is better) | Gradient rollout 0.344, attention rollout 0.402, Grad-CAM 0.436, random 0.592 |
-| Insertion (patches revealed; higher is better) | Gradient rollout 0.688, attention rollout 0.662, Grad-CAM 0.644, random 0.534 |
-| Four-object 2x2 grids: peak heat lands on the requested object | Gradient rollout 87%, Grad-CAM 94%, attention rollout 25% (chance) |
-| Map changes with the target class | Correlation between "bull mastiff" and "tiger cat" maps: Grad-CAM -0.44, gradient rollout 0.61, attention rollout 1.00 (ignores class) |
-| Model randomisation (Adebayo et al., 2018) | After resetting all layers, correlation with the trained map is -0.05 for gradient rollout |
-
-Limits: gradient rollout is only partly class-specific, Grad-CAM separates objects better, and resetting only the classifier head changes gradient rollout's map only partly (correlation 0.74). Label-randomisation was not run because it needs retraining.
